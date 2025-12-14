@@ -1,0 +1,117 @@
+#catversion: '3.8'
+
+services:
+  # ============================================
+  # PostgreSQL - Base de datos compartida
+  # ============================================
+  postgres:
+    image: postgres:15-alpine
+    container_name: ocr-postgres-dev
+    env_file:
+      - .env
+    environment:
+      # Variables para inicialización de múltiples bases de datos
+      ODOO_DB_NAME: ${ODOO_DB_NAME:-odoo_db}
+      ODOO_DB_USER: ${ODOO_DB_USER:-odoo_user}
+      ODOO_DB_PASSWORD: ${ODOO_DB_PASSWORD:-odoo_password_123}
+      BACKEND_DB_NAME: ${BACKEND_DB_NAME:-ocr_backend_db}
+      BACKEND_DB_USER: ${BACKEND_DB_USER:-backend_user}
+      BACKEND_DB_PASSWORD: ${BACKEND_DB_PASSWORD:-backend_password_123}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+    volumes:
+      # Volumen persistente para datos
+      - postgres_data:/var/lib/postgresql/data
+      # Script de inicialización de múltiples bases de datos
+      - ./postgres/init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh
+    ports:
+      # Puerto expuesto para acceso externo
+      - "${POSTGRES_SERVICE_PORT:-5432}:5432"
+    networks:
+      - ocr-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # ============================================
+  # FastAPI Backend - IA Gateway
+  # ============================================
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: ocr-backend-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Variables específicas del backend
+      BACKEND_DATABASE_URL: ${BACKEND_DATABASE_URL:-postgresql://backend_user:backend_password_123@postgres:5432/ocr_backend_db}
+      ODOO_URL: ${BACKEND_ODOO_API_URL:-http://odoo:8069}
+      ODOO_DB_NAME: ${ODOO_DB_NAME:-odoo_db}
+      ODOO_ADMIN_USER: ${ODOO_ADMIN_USER:-admin}
+      ODOO_ADMIN_PASSWORD: ${ODOO_ADMIN_PASSWORD:-admin}
+    volumes:
+      # Montar código fuente para hot-reload
+      - ./backend:/app
+    ports:
+      # Puerto de la API FastAPI (evitar conflicto con LLM y RAG)
+      - "${BACKEND_PORT:-8001}:8000"
+    networks:
+      - ocr-network
+    command: uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+    restart: unless-stopped
+
+  # ============================================
+  # Odoo Community - ERP
+  # ============================================
+  odoo:
+    image: odoo:16.0
+    container_name: ocr-odoo-dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Conexión a PostgreSQL (usa puerto interno 5432, no el mapeado)
+      HOST: ${POSTGRES_SERVICE_HOST:-postgres}
+      PORT: 5432
+      USER: ${ODOO_DB_USER:-odoo_user}
+      PASSWORD: ${ODOO_DB_PASSWORD:-odoo_password_123}
+      DATABASE: ${ODOO_DB_NAME:-odoo_db}
+    volumes:
+      # Volumen persistente para datos de Odoo
+      - odoo_data:/var/lib/odoo
+      # Addons personalizados
+      - ./odoo/addons:/mnt/extra-addons
+      # Configuración de Odoo
+      - ./odoo/config:/etc/odoo
+    ports:
+      # Puerto web de Odoo
+      - "${ODOO_WEB_PORT:-8069}:8069"
+    networks:
+      - ocr-network
+    restart: unless-stopped
+
+# ============================================
+# Redes
+# ============================================
+networks:
+  ocr-network:
+    driver: bridge
+    name: ocr-enterprise-network
+
+# ============================================
+# Volúmenes persistentes
+# ============================================
+volumes:
+  postgres_data:
+    name: ocr-postgres-data
+  odoo_data:
+    name: ocr-odoo-data
+
