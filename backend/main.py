@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from typing import Dict, Any
 
 from app.core.config import settings
+from app.api.v1.endpoints.ocr import router as ocr_router
 
 # Crear aplicación FastAPI básica
 app = FastAPI(
@@ -15,6 +16,9 @@ app = FastAPI(
     description="API Gateway para procesamiento OCR empresarial",
     version=settings.VERSION,
 )
+
+# Incluir router OCR
+app.include_router(ocr_router, prefix="/api/v1")
 
 
 @app.get("/", tags=["root"])
@@ -54,3 +58,4 @@ if __name__ == "__main__":
         port=settings.BACKEND_PORT,
         reload=settings.DEBUG,
     )
+"""
